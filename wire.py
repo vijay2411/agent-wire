@@ -4,6 +4,7 @@ import argparse, datetime, json, os, socket, sqlite3, struct, subprocess, sys, t
 from pathlib import Path
 from contextlib import closing
 import re
+from discovery import discover, kind as thread_kind
 from bundles import save_bundle, describe, prune
 from receipts import claude_events, lookup, report
 
@@ -28,14 +29,49 @@ def sessions(kind):
     else:
         with closing(sqlite3.connect((codex/'state_5.sqlite').as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory = sqlite3.Row
-            for row in db.execute('SELECT id,name,cwd FROM threads WHERE archived=0 ORDER BY updated_at DESC'):
-                yield dict(row)
+            for row in db.execute('SELECT id,name,cwd,source FROM threads WHERE archived=0 ORDER BY updated_at DESC'):
+                data=dict(row)
+                source=data.pop('source')
+                if isinstance(source,str) and source.startswith('{'):
+                    try:
+                        source=json.loads(source)
+                    except ValueError:
+                        source=None
+                yield dict(data,kind=thread_kind(source))
 
-def resolve(kind, key):
-    matches = [d for d in sessions(kind) if key in (d['id'],d.get('name'))]
+def codex_list(view):
+    try:
+        live = discover(codex, peer_identity)
+        fallback = 'notLoaded'
+    except ValueError as exc:
+        if view != 'all':
+            raise
+        print(f'Warning: {exc} Showing saved threads with unknown runtime status.', file=sys.stderr)
+        live, fallback = {}, 'unknown'
+    if view == 'all':
+        for saved in sessions('codex'):
+            if saved['id'] not in live:
+                live[saved['id']] = dict(saved, status=fallback, canAcceptDirectInput=None)
+    return [row for row in live.values() if view=='all' or row['kind']==view]
+
+
+def resolve(kind, key, resume=False):
+    if kind == 'codex' and not resume:
+        rows = discover(codex, peer_identity).values()
+        matches = [d for d in rows if d['id']==key or
+                   (d['kind']=='interactive' and d.get('name')==key)]
+        if not matches:
+            raise ValueError('No matching loaded Codex session. Check --list --all. '
+                             'Use a UUID for background threads or --resume to wake a saved thread.')
+    else:
+        matches = [d for d in sessions(kind) if key in (d['id'],d.get('name'))]
     if len(matches)!=1:
         raise ValueError(f'{len(matches)} matches for {key!r}. Use --list and an exact unique name or ID.')
-    return matches[0]
+    d=matches[0]
+    if kind=='codex' and (d.get('canAcceptDirectInput') is False or d.get('status')=='systemError'):
+        raise ValueError('The selected Codex thread cannot accept direct input.')
+    return d
+
 
 def sender(kind):
     if kind=='codex':
@@ -123,10 +159,10 @@ def main():
     os.umask(0o077)
     dest = 'codex' if Path(sys.argv[0]).name=='codex-queue' else 'claude'
     src = 'claude' if dest=='codex' else 'codex'
-    p=argparse.ArgumentParser(description=f'Send a peer message to {dest}')
+    p=argparse.ArgumentParser(description=f'Send a peer message to {dest}',allow_abbrev=False)
     p.add_argument('--list',action='store_true')
     p.add_argument('--history',action='store_true',help='show shared history, optionally filtered by --thread UUID')
-    p.add_argument('--json',action='store_true',help='print history as JSON Lines')
+    p.add_argument('--json',action='store_true',help='print machine-readable JSON or JSON Lines')
     p.add_argument('--thread',help='exact destination name or UUID')
     inputs=p.add_mutually_exclusive_group()
     inputs.add_argument('--message',help='use - for stdin')
@@ -140,7 +176,13 @@ def main():
     p.add_argument('--from-thread',help='source name or UUID if not auto-detected')
     if dest=='codex':
         p.add_argument('--inline',action='store_true',help='show the full peer message in the Codex terminal')
-        p.add_argument('--no-resume',action='store_true')
+        wake=p.add_mutually_exclusive_group()
+        wake.add_argument('--resume',action='store_true',help='explicitly allow waking a saved Codex thread')
+        wake.add_argument('--no-resume',action='store_true',help='loaded threads only (default)')
+        view=p.add_mutually_exclusive_group()
+        for flag,scope in [('all','all'),('background','background'),('subagents','subagent')]:
+            view.add_argument('--'+flag, dest='view', action='store_const', const=scope,
+                              help='select '+flag+' threads for --list')
     p.add_argument('--status',metavar='ID',help='check a wire message ID or unique prefix')
     p.add_argument('--wait',type=int,default=0,metavar='SECONDS',help='wait for acknowledgment or Codex turn completion')
     p.add_argument('--ack',metavar='ID',help='record receipt locally as the recipient, without sending a message')
@@ -152,9 +194,19 @@ def main():
         p.error('run cleanup separately from other actions')
     if not 0 <= a.wait <= 3600:
         p.error('--wait accepts 0 to 3600 seconds')
+    if dest=='codex' and a.view and not a.list:
+        p.error('--all, --background and --subagents require --list')
     if a.list:
-        for s in sessions(dest):
-            print(s['id'],s.get('name') or '-',s.get('status',''),s.get('cwd',''),sep='\t')
+        rows=codex_list(a.view or 'interactive') if dest=='codex' else sessions(dest)
+        for s in rows:
+            if a.json:
+                fields = ('id','name','status','cwd','kind','canAcceptDirectInput')
+                print(json.dumps({k:s[k] for k in fields if k in s},ensure_ascii=False))
+            else:
+                columns=[s['id'],s.get('name') or '-',s.get('status',''),s.get('cwd','')]
+                if dest=='codex':
+                    columns.append(s['kind'])
+                print(*columns,sep='\t')
         return
     state.mkdir(mode=0o700,parents=True,exist_ok=True)
     db=sqlite3.connect(state/'history.db',timeout=10)
@@ -223,7 +275,7 @@ def main():
     text=raw.decode('utf-8')
     if not raw and not a.attach:
         p.error('prompt is empty')
-    d=resolve(dest,a.thread)
+    d=resolve(dest,a.thread,resume=dest=='codex' and a.resume)
     source=resolve(src,a.from_thread)['id'] if a.from_thread else sender(src)
     if not source:
         p.error('cannot determine sender. Supply --from-thread')
@@ -261,7 +313,7 @@ def main():
         body=notice(source,mid)
     status='send error, delivery unconfirmed'
     try:
-        status=post(d,mid,origin,body) if dest=='claude' else queue(d['id'],body,not a.no_resume)
+        status=post(d,mid,origin,body) if dest=='claude' else queue(d['id'],body,a.resume)
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         raise ValueError(f'{mid} {exc} Check --status {mid} before retrying.') from None
     finally:

@@ -80,10 +80,52 @@ Claude must be running. Agent Wire uses the local Claude peer socket protocol v1
 (tested with 2.1.335). Its format may change. Permission checks can hold or refuse a
 message. The script looks for the ID in a Claude user transcript entry for about
 three seconds. Unconfirmed messages can still arrive. Check before retrying.
-Codex uses codex queue --resume by default. Pass --no-resume to queue only.
+Codex delivery defaults to loaded threads. Use `--resume` only to wake a saved thread.
 A busy thread may process a message after its current turn. Neither command waits
 for a reply. Ask the recipient to reply via the command provided in the envelope.
 There is no automatic forwarding of normal assistant output.
+
+## Discover Codex sessions
+
+| Command | Scope |
+|---|---|
+| `codex-queue --list` | Loaded interactive threads (CLI and VS Code sources) |
+| `codex-queue --list --background` | Loaded execution and app-server threads |
+| `codex-queue --list --subagents` | Loaded subagents |
+| `codex-queue --list --all` | Loaded threads plus all unarchived saved threads |
+
+Rows are tab-separated UUID, name, runtime status, working directory and kind.
+Add `--json` for JSON Lines including `canAcceptDirectInput` when available.
+An empty result means no matching threads. Busy and idle sessions remain visible.
+`waitingOnApproval` or `waitingOnUserInput` means processing may need attention.
+Listing a subagent does not guarantee it accepts direct input.
+
+Agent Wire reads the existing local Codex daemon through its Unix control
+socket using [thread/loaded/list and thread/read](https://developers.openai.com/codex/app-server/).
+It does not start a server or resume any thread during discovery. A loaded thread
+can outlive its terminal. Status is relative to this daemon. Other servers,
+`--no-daemon` sessions and remote clients may be outside its view. Thread kind
+uses the original source and parent metadata, not the current terminal.
+An unloaded thread appears as `notLoaded` in the full list. If discovery fails,
+live listing and normal sending fail. The explicit `--all` view warns and
+labels saved threads `unknown` instead. Check `codex app-server daemon version`.
+
+For normal sends, names resolve only among loaded interactive threads. Use an
+exact UUID for other loaded recipients. Agent Wire checks again on every send
+and omits the native resume flag, even if the thread unloads during delivery.
+A message can remain queued in that race. The old `--no-resume` flag is redundant.
+To intentionally wake an unarchived saved thread, verify the ID in the full
+list and run this from Claude Code.
+
+```sh
+codex-queue --thread 'SAVED_UUID' --resume --message - <<'END_MESSAGE'
+Please continue the review.
+END_MESSAGE
+```
+
+Explicit resume resolves against the saved index and requests native Codex
+resumption. A queue success with a resume warning can still leave work pending.
+Check status before retrying.
 
 ## History
 

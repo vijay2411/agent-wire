@@ -39,7 +39,9 @@ Please review the changes and reply once through Agent Wire with your findings.
 END_PEER_TEXT
 ```
 
-Codex destinations resume by default. Use `--no-resume` on codex-queue for queue-only delivery. Claude destinations must already be running. Request an acknowledgment only when needed. For a substantive response, explicitly ask for a reply via Agent Wire. Ordinary terminal answers stay in the receiving session.
+For Codex, `codex-queue --list` shows loaded interactive threads. Prefer that list. Use `--list --background` or `--list --subagents` only for those targets and send by UUID. A waiting thread may need user input or approval. Loaded means in the local daemon, not necessarily visible in a terminal. If discovery fails, report it. Never infer liveness from saved history.
+
+Default sends require a loaded thread. Use `--list --all` to find saved sessions. Only add `--resume` with a verified target when the user explicitly wants to wake a saved thread. Do not automatically retry a failed send with `--resume` or wake an inactive sender just to reply. Claude destinations must already be running. Request an acknowledgment only when needed. For a substantive response, explicitly ask for a reply via Agent Wire. Ordinary terminal answers stay in the receiving session.
 
 ## Forward exact prompts and files
 

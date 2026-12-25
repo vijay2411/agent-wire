@@ -99,7 +99,7 @@ class TestWire(unittest.TestCase):
     def test_duplicate_name(self):
         with patch.object(wire,'sessions',return_value=[dict(id='a',name='demo'),dict(id='b',name='demo')]):
             with self.assertRaises(ValueError):
-                wire.resolve('codex','demo')
+                wire.resolve('codex','demo',resume=True)
 
     def test_claude_queue_and_delivery(self):
         project = self.root/'projects'/'test'
@@ -263,7 +263,7 @@ class TestWire(unittest.TestCase):
             with patch.object(sys,'argv',argv), redirect_stdout(io.StringIO()) as out:
                 wire.main()
             mid=out.getvalue().split()[0]
-            queue.assert_called_once_with(MID,wire.notice(MID,mid),True)
+            queue.assert_called_once_with(MID,wire.notice(MID,mid),False)
             with patch.object(sys,'argv',['codex-queue','--read',mid]), redirect_stdout(io.StringIO()) as out:
                 wire.main()
             data=json.loads(out.getvalue())

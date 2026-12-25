@@ -10,7 +10,7 @@ HOME = Path.home()
 DEST = HOME/'agent-wire'
 BIN = HOME/'.local/bin'
 SKILL = DEST/'skills/agent-wire'
-FILES = ('wire.py', 'receipts.py', 'bundles.py', 'README.md', 'install.sh', 'uninstall.sh',
+FILES = ('wire.py', 'discovery.py', 'test_discovery.py', 'receipts.py', 'bundles.py', 'README.md', 'install.sh', 'uninstall.sh',
          'setup_wire.py', 'test_wire.py', 'test_install.py', 'skills/agent-wire/SKILL.md',
          'skills/agent-wire/agents/openai.yaml')
 EXECUTABLE = ('wire.py','install.sh','uninstall.sh')
