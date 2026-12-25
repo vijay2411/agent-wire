@@ -1,4 +1,4 @@
 interface:
   display_name: "Agent Wire"
   short_description: "Message local Codex and Claude Code sessions"
-  default_prompt: "Use $agent-wire to list the other local agent’s sessions and help me choose a recipient."
+  default_prompt: "Use $agent-wire to find live sessions in the other application without waking saved threads."
